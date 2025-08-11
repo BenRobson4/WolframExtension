@@ -3,25 +3,36 @@
 
     let originalProblem = null;
     let breakdownPanel = null;
+    let currentBreakdownSteps = null;
     let savedAnswers = {};
     let pendingResultWatch = null;
     let resultSelectionPanel = null;
+    let lastTranslationAttempt = null;
+    let originalQueryBeforeTranslation = null;
 
+    // ===== UTILITY FUNCTIONS =====
     function getWolframInput() {
         return document.querySelector('input[aria-label="WolframAlpha input field"]');
     }
 
-    function createRegenerateButton() {
+    function refreshBreakdownDisplay() {
+        if (currentBreakdownSteps && breakdownPanel) {
+            displayBreakdown(currentBreakdownSteps);
+        }
+    }
+
+    // ===== BUTTON CREATION FUNCTIONS =====
+    function createStyledButton(text, bottomPosition, backgroundColor, title) {
         const button = document.createElement('button');
-        button.innerHTML = '🤖 Regenerate with AI';
+        button.innerHTML = text;
         button.style.cssText = `
             position: fixed;
-            bottom: 20px;
+            bottom: ${bottomPosition}px;
             right: 20px;
             padding: 10px 20px;
             border-radius: 25px;
             border: none;
-            background: #4CAF50;
+            background: ${backgroundColor};
             color: white;
             font-size: 14px;
             font-weight: bold;
@@ -30,61 +41,70 @@
             z-index: 9999;
             transition: all 0.3s;
         `;
-        button.title = 'Convert natural language to Wolfram query';
+        button.title = title;
+
+        button.addEventListener('mouseenter', () => {
+            button.style.transform = 'scale(1.05)';
+        });
+
+        button.addEventListener('mouseleave', () => {
+            button.style.transform = 'scale(1)';
+        });
+
+        return button;
+    }
+
+    function createRegenerateButton() {
+        const button = createStyledButton(
+            '🤖 Regenerate with AI',
+            20,
+            '#4CAF50',
+            'Convert natural language to Wolfram query'
+        );
         
         button.addEventListener('click', async (e) => {
             e.preventDefault();
             await translateQuery();
         });
 
-        button.addEventListener('mouseenter', () => {
-            button.style.transform = 'scale(1.05)';
-        });
+        return button;
+    }
 
-        button.addEventListener('mouseleave', () => {
-            button.style.transform = 'scale(1)';
+    function createRetryTranslationButton() {
+        const button = createStyledButton(
+            '🔄 Try Different Translation',
+            120,
+            '#FF9800',
+            'Generate a different Wolfram query'
+        );
+        
+        button.style.display = 'none'; // Hidden by default
+        
+        button.addEventListener('click', async (e) => {
+            e.preventDefault();
+            await retryTranslation();
         });
 
         return button;
     }
 
     function createBreakdownButton() {
-        const button = document.createElement('button');
-        button.innerHTML = '📝 Break down problem';
-        button.style.cssText = `
-            position: fixed;
-            bottom: 70px;
-            right: 20px;
-            padding: 10px 20px;
-            border-radius: 25px;
-            border: none;
-            background: #2196F3;
-            color: white;
-            font-size: 14px;
-            font-weight: bold;
-            cursor: pointer;
-            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
-            z-index: 9999;
-            transition: all 0.3s;
-        `;
-        button.title = 'Break complex problem into steps';
+        const button = createStyledButton(
+            '📝 Break down problem',
+            70,
+            '#2196F3',
+            'Break complex problem into steps'
+        );
         
         button.addEventListener('click', async (e) => {
             e.preventDefault();
             await breakdownProblem();
         });
 
-        button.addEventListener('mouseenter', () => {
-            button.style.transform = 'scale(1.05)';
-        });
-
-        button.addEventListener('mouseleave', () => {
-            button.style.transform = 'scale(1)';
-        });
-
         return button;
     }
 
+    // ===== PANEL CREATION FUNCTIONS =====
     function createBreakdownPanel() {
         const panel = document.createElement('div');
         panel.style.cssText = `
@@ -102,6 +122,20 @@
             overflow-y: auto;
         `;
 
+        const header = createPanelHeader('Problem Breakdown', () => {
+            panel.remove();
+            breakdownPanel = null;
+        });
+        panel.appendChild(header);
+
+        const content = document.createElement('div');
+        content.id = 'breakdown-content';
+        panel.appendChild(content);
+
+        return panel;
+    }
+
+    function createPanelHeader(title, onClose) {
         const header = document.createElement('div');
         header.style.cssText = `
             display: flex;
@@ -110,9 +144,9 @@
             margin-bottom: 15px;
         `;
 
-        const title = document.createElement('h3');
-        title.textContent = 'Problem Breakdown';
-        title.style.margin = '0';
+        const titleEl = document.createElement('h3');
+        titleEl.textContent = title;
+        titleEl.style.margin = '0';
 
         const closeBtn = document.createElement('button');
         closeBtn.innerHTML = '✕';
@@ -123,20 +157,11 @@
             cursor: pointer;
             color: #666;
         `;
-        closeBtn.addEventListener('click', () => {
-            panel.remove();
-            breakdownPanel = null;
-        });
+        closeBtn.addEventListener('click', onClose);
 
-        header.appendChild(title);
+        header.appendChild(titleEl);
         header.appendChild(closeBtn);
-        panel.appendChild(header);
-
-        const content = document.createElement('div');
-        content.id = 'breakdown-content';
-        panel.appendChild(content);
-
-        return panel;
+        return header;
     }
 
     function createResultSelectionPanel(stepId, results, rankedHeaders, callback, isFinalStep) {
@@ -171,6 +196,29 @@
             panel.appendChild(context);
         }
 
+        const { resultDisplay, updateDisplay } = createResultDisplay(results, rankedHeaders);
+        panel.appendChild(resultDisplay);
+
+        const buttonContainer = createResultSelectionButtons(
+            rankedHeaders,
+            results,
+            stepId,
+            updateDisplay,
+            () => {
+                panel.remove();
+                resultSelectionPanel = null;
+                if (callback) callback();
+            }
+        );
+        panel.appendChild(buttonContainer);
+
+        document.body.appendChild(panel);
+        resultSelectionPanel = panel;
+
+        return panel;
+    }
+
+    function createResultDisplay(results, rankedHeaders) {
         let currentIndex = 0;
         
         const resultDisplay = document.createElement('div');
@@ -191,14 +239,34 @@
 
         resultDisplay.appendChild(headerLabel);
         resultDisplay.appendChild(resultValue);
-        panel.appendChild(resultDisplay);
 
+        function updateDisplay() {
+            const currentHeader = rankedHeaders[currentIndex];
+            const currentResult = results[currentHeader];
+            
+            headerLabel.textContent = `${currentIndex + 1}/${rankedHeaders.length}: ${currentHeader}`;
+            resultValue.textContent = currentResult || 'No value found';
+            
+            return { currentIndex, currentHeader, currentResult };
+        }
+
+        updateDisplay();
+        
+        return { 
+            resultDisplay, 
+            updateDisplay,
+            getCurrentIndex: () => currentIndex,
+            setCurrentIndex: (index) => { currentIndex = index; },
+            headerLabel,
+            resultValue
+        };
+    }
+
+    function createResultSelectionButtons(rankedHeaders, results, stepId, displayManager, onAccept) {
         const buttonContainer = document.createElement('div');
         buttonContainer.style.cssText = 'display: flex; gap: 10px; justify-content: space-between;';
 
-        const prevBtn = document.createElement('button');
-        prevBtn.innerHTML = '← Previous';
-        prevBtn.style.cssText = `
+        const buttonStyle = `
             padding: 5px 10px;
             background: #2196F3;
             color: white;
@@ -208,71 +276,56 @@
             font-size: 12px;
         `;
 
+        const prevBtn = document.createElement('button');
+        prevBtn.innerHTML = '← Previous';
+        prevBtn.style.cssText = buttonStyle;
+
         const nextBtn = document.createElement('button');
         nextBtn.innerHTML = 'Next →';
-        nextBtn.style.cssText = prevBtn.style.cssText;
+        nextBtn.style.cssText = buttonStyle;
 
         const acceptBtn = document.createElement('button');
         acceptBtn.innerHTML = '✓ Accept';
-        acceptBtn.style.cssText = `
-            padding: 5px 15px;
-            background: #4CAF50;
-            color: white;
-            border: none;
-            border-radius: 3px;
-            cursor: pointer;
-            font-size: 12px;
-            font-weight: bold;
-        `;
-
-        function updateDisplay() {
-            const currentHeader = rankedHeaders[currentIndex];
-            const currentResult = results[currentHeader];
-            
-            headerLabel.textContent = `${currentIndex + 1}/${rankedHeaders.length}: ${currentHeader}`;
-            resultValue.textContent = currentResult || 'No value found';
-            
-            prevBtn.disabled = currentIndex === 0;
-            nextBtn.disabled = currentIndex === rankedHeaders.length - 1;
-        }
+        acceptBtn.style.cssText = buttonStyle.replace('#2196F3', '#4CAF50') + 'font-weight: bold;';
 
         prevBtn.addEventListener('click', () => {
+            const currentIndex = displayManager.getCurrentIndex();
             if (currentIndex > 0) {
-                currentIndex--;
-                updateDisplay();
+                displayManager.setCurrentIndex(currentIndex - 1);
+                const state = displayManager.updateDisplay();
+                prevBtn.disabled = state.currentIndex === 0;
+                nextBtn.disabled = state.currentIndex === rankedHeaders.length - 1;
             }
         });
 
         nextBtn.addEventListener('click', () => {
+            const currentIndex = displayManager.getCurrentIndex();
             if (currentIndex < rankedHeaders.length - 1) {
-                currentIndex++;
-                updateDisplay();
+                displayManager.setCurrentIndex(currentIndex + 1);
+                const state = displayManager.updateDisplay();
+                prevBtn.disabled = state.currentIndex === 0;
+                nextBtn.disabled = state.currentIndex === rankedHeaders.length - 1;
             }
         });
 
         acceptBtn.addEventListener('click', () => {
-            const selectedHeader = rankedHeaders[currentIndex];
-            const selectedResult = results[selectedHeader];
-            
-            savedAnswers[stepId] = selectedResult;
-            panel.remove();
-            resultSelectionPanel = null;
-            
-            if (callback) callback();
+            const state = displayManager.updateDisplay();
+            savedAnswers[stepId] = state.currentResult;
+            onAccept();
         });
+
+        // Initialize button states
+        prevBtn.disabled = displayManager.getCurrentIndex() === 0;
+        nextBtn.disabled = displayManager.getCurrentIndex() === rankedHeaders.length - 1;
 
         buttonContainer.appendChild(prevBtn);
         buttonContainer.appendChild(acceptBtn);
         buttonContainer.appendChild(nextBtn);
-        panel.appendChild(buttonContainer);
 
-        updateDisplay();
-        document.body.appendChild(panel);
-        resultSelectionPanel = panel;
-
-        return panel;
+        return buttonContainer;
     }
 
+    // ===== API INTERACTION FUNCTIONS =====
     async function translateQuery(query = null) {
         const input = getWolframInput();
         const queryToTranslate = query || input.value.trim();
@@ -280,6 +333,19 @@
         if (!queryToTranslate) {
             console.log('No query to translate');
             return;
+        }
+
+        // Store the original query if this is a user-initiated translation
+        if (!query) {
+            originalQueryBeforeTranslation = queryToTranslate;
+            // Clear translation history for new query
+            await sendMessageToBackground('clearTranslationHistory', { query: queryToTranslate });
+        }
+
+        // Show retry button after first translation
+        const retryButton = document.querySelector('#wolfram-retry-btn');
+        if (!query && retryButton) {
+            retryButton.style.display = 'block';
         }
 
         // Visual feedback
@@ -292,6 +358,61 @@
         if (button && !query) {
             button.innerHTML = '⏳ Translating...';
             button.disabled = true;
+        }
+
+        try {
+            const translatedQuery = await sendMessageToBackground('translateQuery', { 
+                query: queryToTranslate,
+                isRetry: false 
+            });
+            
+            if (translatedQuery) {
+                lastTranslationAttempt = translatedQuery;
+                if (!query) {
+                    input.value = translatedQuery;
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+                console.log('Query translated:', queryToTranslate, '->', translatedQuery);
+                return translatedQuery;
+            }
+            
+        } catch (error) {
+            console.error('Translation error:', error);
+            if (!query) {
+                alert(`Failed to translate query: ${error.message}`);
+            }
+        } finally {
+            if (!query) {
+                input.disabled = false;
+                input.style.opacity = '1';
+                input.focus();
+                
+                if (button) {
+                    button.innerHTML = '🤖 Regenerate with AI';
+                    button.disabled = false;
+                }
+            }
+        }
+    }
+
+    async function retryTranslation() {
+        if (!originalQueryBeforeTranslation) {
+            console.log('No original query to retry');
+            return;
+        }
+
+        const input = getWolframInput();
+        const currentQuery = input.value.trim();
+        
+        // Visual feedback
+        input.disabled = true;
+        input.style.opacity = '0.6';
+        
+        const retryButton = document.querySelector('#wolfram-retry-btn');
+        if (retryButton) {
+            retryButton.innerHTML = '⏳ Generating alternative...';
+            retryButton.disabled = true;
         }
 
         try {
@@ -308,36 +429,35 @@
                     resolve(msg);
                 });
 
-                port.postMessage({ action: "translateQuery", query: queryToTranslate });
+                port.postMessage({ 
+                    action: "translateQuery", 
+                    query: originalQueryBeforeTranslation,
+                    isRetry: true,
+                    lastAttempt: currentQuery
+                });
             });
 
             if (response.translatedQuery) {
-                if (!query) {
-                    input.value = response.translatedQuery;
-                    input.dispatchEvent(new Event('input', { bubbles: true }));
-                    input.dispatchEvent(new Event('change', { bubbles: true }));
-                }
-                console.log('Query translated:', queryToTranslate, '->', response.translatedQuery);
-                return response.translatedQuery;
+                lastTranslationAttempt = response.translatedQuery;
+                input.value = response.translatedQuery;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+                console.log('Retry translation:', originalQueryBeforeTranslation, '->', response.translatedQuery);
             }
             
             port.disconnect();
             
         } catch (error) {
-            console.error('Translation error:', error);
-            if (!query) {
-                alert('Failed to translate query. Please try again.');
-            }
+            console.error('Retry translation error:', error);
+            alert(`Failed to generate alternative: ${error.message}`);
         } finally {
-            if (!query) {
-                input.disabled = false;
-                input.style.opacity = '1';
-                input.focus();
-                
-                if (button) {
-                    button.innerHTML = '🤖 Regenerate with AI';
-                    button.disabled = false;
-                }
+            input.disabled = false;
+            input.style.opacity = '1';
+            input.focus();
+            
+            if (retryButton) {
+                retryButton.innerHTML = '🔄 Try Different Translation';
+                retryButton.disabled = false;
             }
         }
     }
@@ -349,6 +469,17 @@
         if (!problem) {
             alert('Please enter a problem to break down');
             return;
+        }
+
+        savedAnswers = {};
+        
+        if (pendingResultWatch) {
+            clearResultWatcher(pendingResultWatch);
+        }
+        
+        if (resultSelectionPanel) {
+            resultSelectionPanel.remove();
+            resultSelectionPanel = null;
         }
 
         // Store the original problem
@@ -365,42 +496,273 @@
         content.innerHTML = '<p>⏳ Breaking down problem...</p>';
 
         try {
-            const port = chrome.runtime.connect({ name: "wolfram-query-helper" });
+            const steps = await sendMessageToBackground('breakdownProblem', { problem });
             
-            const response = await new Promise((resolve, reject) => {
-                const timeout = setTimeout(() => {
-                    port.disconnect();
-                    reject(new Error('Breakdown timeout'));
-                }, 10000);
-                
-                port.onMessage.addListener(function handler(msg) {
-                    clearTimeout(timeout);
-                    resolve(msg);
-                });
-
-                port.postMessage({ action: "breakdownProblem", problem: problem });
-            });
-
-            if (response.steps) {
-                displayBreakdown(response.steps);
-            } else if (response.error) {
-                content.innerHTML = `<p style="color: red;">Error: ${response.error}</p>`;
+            if (steps) {
+                currentBreakdownSteps = steps; // Store the steps globally
+                displayBreakdown(steps);
             }
-            
-            port.disconnect();
             
         } catch (error) {
             console.error('Breakdown error:', error);
-            content.innerHTML = '<p style="color: red;">Failed to break down problem.</p>';
+            content.innerHTML = `<p style="color: red;">Error: ${error.message}</p>`;
         }
     }
 
+    async function sendMessageToBackground(action, data) {
+        const port = chrome.runtime.connect({ name: "wolfram-query-helper" });
+        
+        return new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => {
+                port.disconnect();
+                reject(new Error(`${action} timeout`));
+            }, action === 'breakdownProblem' ? 10000 : 5000);
+            
+            port.onMessage.addListener(function handler(msg) {
+                clearTimeout(timeout);
+                if (msg.error) {
+                    reject(new Error(msg.error));
+                } else {
+                    resolve(msg[
+                        action === 'translateQuery' ? 'translatedQuery' : 
+                        action === 'breakdownProblem' ? 'steps' : 
+                        action === 'rankResults' ? 'rankedHeaders' :
+                        action === 'clearTranslationHistory' ? 'success' :
+                        'result'
+                    ]);
+                }
+            });
+
+            port.postMessage({ action, ...data });
+        });
+    }
+
+    // ===== RESULT WATCHING FUNCTIONS =====
+    function setupResultWatcher(stepId, expectedQuery, callback, totalSteps, currentStepIndex) {
+        const watcher = {
+            stepId,
+            expectedQuery,
+            callback,
+            totalSteps,
+            currentStepIndex,
+            interval: null,
+            enterHandler: null,
+            changeHandler: null
+        };
+
+        // Clear any existing watch
+        if (pendingResultWatch) {
+            clearResultWatcher(pendingResultWatch);
+        }
+
+        pendingResultWatch = watcher;
+        
+        // Set up event listeners
+        setupEnterKeyListener(watcher);
+        setupQueryChangeListener(watcher);
+        
+        return watcher;
+    }
+
+    function clearResultWatcher(watcher) {
+        if (watcher.interval) {
+            clearInterval(watcher.interval);
+        }
+        
+        const input = getWolframInput();
+        if (watcher.enterHandler) {
+            input.removeEventListener('keydown', watcher.enterHandler);
+        }
+        if (watcher.changeHandler) {
+            input.removeEventListener('input', watcher.changeHandler);
+        }
+        
+        if (pendingResultWatch === watcher) {
+            pendingResultWatch = null;
+        }
+    }
+
+    function setupEnterKeyListener(watcher) {
+        const input = getWolframInput();
+        
+        watcher.enterHandler = (e) => {
+            if (e.key === 'Enter' && input.value === watcher.expectedQuery) {
+                input.removeEventListener('keydown', watcher.enterHandler);
+                startWatchingForResults(watcher);
+            }
+        };
+        
+        input.addEventListener('keydown', watcher.enterHandler);
+    }
+
+    function setupQueryChangeListener(watcher) {
+        const input = getWolframInput();
+        
+        watcher.changeHandler = () => {
+            if (input.value !== watcher.expectedQuery) {
+                clearResultWatcher(watcher);
+                
+                // Hide retry button if user manually changes the query
+                const retryButton = document.querySelector('#wolfram-retry-btn');
+                if (retryButton && input.value !== lastTranslationAttempt) {
+                    retryButton.style.display = 'none';
+                    originalQueryBeforeTranslation = null;
+                }
+            }
+        };
+        
+        input.addEventListener('input', watcher.changeHandler);
+    }
+
+    function startWatchingForResults(watcher) {
+        const startTime = Date.now();
+        let resultCheckCount = 0;
+        
+        watcher.interval = setInterval(async () => {
+            resultCheckCount++;
+            
+            // Try to find results
+            const foundResult = await checkForResults(watcher, resultCheckCount);
+            
+            if (foundResult) {
+                clearResultWatcher(watcher);
+                return;
+            }
+            
+            // Timeout after 30 seconds
+            if (Date.now() - startTime > 30000) {
+                console.log(`Timeout waiting for result for ${watcher.stepId}`);
+                clearResultWatcher(watcher);
+            }
+        }, 500);
+    }
+
+    async function checkForResults(watcher, checkCount) {
+        const resultSections = document.querySelectorAll('section');
+        
+        // First, try to find a "Result" section
+        const resultSection = findResultSection(resultSections);
+        if (resultSection) {
+            handleFoundResult(watcher, resultSection.answer);
+            return true;
+        }
+        
+        // After 3 seconds, gather all sections
+        if (checkCount >= 6) {
+            const allResults = gatherAllResults(resultSections);
+            
+            if (allResults.headers.length > 0) {
+                await handleMultipleResults(watcher, allResults);
+                return true;
+            }
+        }
+        
+        return false;
+    }
+
+    function findResultSection(sections) {
+        for (const section of sections) {
+            const header = section.querySelector('h2 span');
+            if (header && header.textContent === 'Result') {
+                const resultImg = section.querySelector('img[alt]');
+                if (resultImg) {
+                    return { answer: resultImg.alt };
+                }
+            }
+        }
+        return null;
+    }
+
+    function gatherAllResults(sections) {
+        const results = {};
+        const headers = [];
+        
+        for (const section of sections) {
+            const header = section.querySelector('h2 span');
+            if (header && header.textContent) {
+                const headerText = header.textContent;
+                headers.push(headerText);
+                
+                // Try to extract value from section
+                const resultImg = section.querySelector('img[alt]');
+                if (resultImg) {
+                    results[headerText] = resultImg.alt;
+                } else {
+                    // Try to find text content
+                    const textContent = section.textContent.replace(headerText, '').trim();
+                    if (textContent) {
+                        results[headerText] = textContent.substring(0, 100);
+                    }
+                }
+            }
+        }
+        
+        return { results, headers };
+    }
+
+    function handleFoundResult(watcher, answer) {
+        console.log(`Found answer for ${watcher.stepId}: ${answer}`);
+        savedAnswers[watcher.stepId] = answer;
+        
+        // Re-render the breakdown to update future steps with the new answer
+        if (watcher.callback) {
+            watcher.callback();
+        }
+    }
+
+    async function handleMultipleResults(watcher, { results, headers }) {
+        console.log('No Result section found, gathering all sections...');
+        
+        try {
+            const isFinalStep = watcher.currentStepIndex === watcher.totalSteps - 1;
+            
+            const rankedHeaders = await sendMessageToBackground('rankResults', {
+                query: watcher.expectedQuery,
+                headers,
+                isFinalStep,
+                originalProblem
+            });
+            
+            createResultSelectionPanel(
+                watcher.stepId, 
+                results, 
+                rankedHeaders, 
+                watcher.callback, // This callback will re-render the breakdown
+                isFinalStep
+            );
+            
+        } catch (error) {
+            console.error('Error ranking results:', error);
+            // Fallback: show all results in original order
+            createResultSelectionPanel(
+                watcher.stepId, 
+                results, 
+                headers, 
+                watcher.callback, // This callback will re-render the breakdown
+                false
+            );
+        }
+    }
+
+    function watchForResult(stepId, expectedQuery, callback, totalSteps, currentStepIndex) {
+        setupResultWatcher(stepId, expectedQuery, callback, totalSteps, currentStepIndex);
+    }
+
+    // ===== DISPLAY FUNCTIONS =====
     function displayBreakdown(steps) {
         const content = document.querySelector('#breakdown-content');
         content.innerHTML = '';
 
-        // Process steps to replace references to previous results
-        const processedSteps = steps.map((step, index) => {
+        const processedSteps = processStepsWithReferences(steps);
+
+        processedSteps.forEach((step, index) => {
+            const stepElement = createStepElement(step, index, steps);
+            content.appendChild(stepElement);
+        });
+    }
+
+    function processStepsWithReferences(steps) {
+        return steps.map((step, index) => {
             let processedQuery = step.query;
             
             // Replace references to previous step results
@@ -416,248 +778,104 @@
             
             return { ...step, processedQuery };
         });
-
-        processedSteps.forEach((step, index) => {
-            const stepDiv = document.createElement('div');
-            stepDiv.style.cssText = `
-                margin-bottom: 15px;
-                padding: 10px;
-                border: 1px solid #ddd;
-                border-radius: 5px;
-                background: #f9f9f9;
-            `;
-            stepDiv.id = `step-${step.id}`;
-
-            const stepHeader = document.createElement('div');
-            stepHeader.style.cssText = `
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                margin-bottom: 5px;
-            `;
-
-            const stepTitle = document.createElement('strong');
-            stepTitle.textContent = `Step ${index + 1}: ${step.description}`;
-
-            const solveBtn = document.createElement('button');
-            solveBtn.textContent = savedAnswers[step.id] ? 'Re-solve' : 'Solve';
-            solveBtn.style.cssText = `
-                padding: 5px 10px;
-                background: ${savedAnswers[step.id] ? '#2196F3' : '#4CAF50'};
-                color: white;
-                border: none;
-                border-radius: 3px;
-                cursor: pointer;
-                font-size: 12px;
-            `;
-
-            solveBtn.addEventListener('click', async () => {
-                const translatedQuery = await translateQuery(step.processedQuery);
-                if (translatedQuery) {
-                    const input = getWolframInput();
-                    input.value = translatedQuery;
-                    input.dispatchEvent(new Event('input', { bubbles: true }));
-                    input.dispatchEvent(new Event('change', { bubbles: true }));
-                    input.focus();
-                    
-                    // Pass total steps and current index
-                    watchForResult(step.id, translatedQuery, () => {
-                        displayBreakdown(steps);
-                    }, steps.length, index);
-                }
-            });
-
-            stepHeader.appendChild(stepTitle);
-            stepHeader.appendChild(solveBtn);
-            stepDiv.appendChild(stepHeader);
-
-            const queryText = document.createElement('p');
-            queryText.textContent = `Query: ${step.processedQuery}`;
-            queryText.style.cssText = 'margin: 5px 0; font-size: 14px; color: #666;';
-            stepDiv.appendChild(queryText);
-
-            if (savedAnswers[step.id]) {
-                const resultDiv = document.createElement('div');
-                resultDiv.style.cssText = `
-                    margin-top: 10px;
-                    padding: 10px;
-                    background: #e8f5e9;
-                    border-radius: 3px;
-                `;
-                resultDiv.innerHTML = `<strong>Answer:</strong> ${savedAnswers[step.id]}`;
-                stepDiv.appendChild(resultDiv);
-            }
-
-            content.appendChild(stepDiv);
-        });
     }
 
-    function watchForResult(stepId, expectedQuery, callback, totalSteps, currentStepIndex) {
-        // Clear any existing watch
-        if (pendingResultWatch) {
-            clearInterval(pendingResultWatch.interval);
+    function createStepElement(step, index, allSteps) {
+        const stepDiv = document.createElement('div');
+        stepDiv.style.cssText = `
+            margin-bottom: 15px;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            background: #f9f9f9;
+        `;
+        stepDiv.id = `step-${step.id}`;
+
+        const stepHeader = createStepHeader(step, index, allSteps);
+        stepDiv.appendChild(stepHeader);
+
+        const queryText = document.createElement('p');
+        queryText.textContent = `Query: ${step.processedQuery}`;
+        queryText.style.cssText = 'margin: 5px 0; font-size: 14px; color: #666;';
+        stepDiv.appendChild(queryText);
+
+        if (savedAnswers[step.id]) {
+            const resultDiv = createResultDisplay(step.id);
+            stepDiv.appendChild(resultDiv);
         }
 
-        const input = getWolframInput();
-        let enterPressed = false;
-
-        // Listen for Enter key press
-        const enterHandler = (e) => {
-            if (e.key === 'Enter' && input.value === expectedQuery) {
-                enterPressed = true;
-                input.removeEventListener('keydown', enterHandler);
-                
-                // Start watching for result
-                const startTime = Date.now();
-                let resultCheckCount = 0;
-                
-                pendingResultWatch = {
-                    stepId,
-                    interval: setInterval(async () => {
-                        resultCheckCount++;
-                        
-                        // First, try to find a "Result" section
-                        const resultSections = document.querySelectorAll('section');
-                        
-                        for (const section of resultSections) {
-                            const header = section.querySelector('h2 span');
-                            if (header && header.textContent === 'Result') {
-                                // Found result section, extract the answer
-                                const resultImg = section.querySelector('img[alt]');
-                                if (resultImg) {
-                                    const answer = resultImg.alt;
-                                    console.log(`Found answer for ${stepId}: ${answer}`);
-                                    
-                                    // Save answer
-                                    savedAnswers[stepId] = answer;
-                                    
-                                    // Clear watch
-                                    clearInterval(pendingResultWatch.interval);
-                                    pendingResultWatch = null;
-                                    
-                                    // Call callback to update display
-                                    if (callback) callback();
-                                    
-                                    return;
-                                }
-                            }
-                        }
-                        
-                        // After 3 seconds (6 checks), if no "Result" section found, gather all sections
-                        if (resultCheckCount >= 6) {
-                            console.log('No Result section found, gathering all sections...');
-                            
-                            const allResults = {};
-                            const allHeaders = [];
-                            
-                            for (const section of resultSections) {
-                                const header = section.querySelector('h2 span');
-                                if (header && header.textContent) {
-                                    const headerText = header.textContent;
-                                    allHeaders.push(headerText);
-                                    
-                                    // Try to extract value from section
-                                    const resultImg = section.querySelector('img[alt]');
-                                    if (resultImg) {
-                                        allResults[headerText] = resultImg.alt;
-                                    } else {
-                                        // Try to find text content
-                                        const textContent = section.textContent.replace(headerText, '').trim();
-                                        if (textContent) {
-                                            allResults[headerText] = textContent.substring(0, 100); // Limit length
-                                        }
-                                    }
-                                }
-                            }
-                            
-                            if (allHeaders.length > 0) {
-                                // Clear watch
-                                clearInterval(pendingResultWatch.interval);
-                                pendingResultWatch = null;
-                                
-                                // Get ranking from ChatGPT
-                                try {
-                                    const port = chrome.runtime.connect({ name: "wolfram-query-helper" });
-                                    
-                                    const isFinalStep = currentStepIndex === totalSteps - 1;
-                                    
-                                    const response = await new Promise((resolve, reject) => {
-                                        const timeout = setTimeout(() => {
-                                            port.disconnect();
-                                            reject(new Error('Ranking timeout'));
-                                        }, 5000);
-                                        
-                                        port.onMessage.addListener(function handler(msg) {
-                                            clearTimeout(timeout);
-                                            resolve(msg);
-                                        });
-
-                                        port.postMessage({ 
-                                            action: "rankResults", 
-                                            query: expectedQuery,
-                                            headers: allHeaders,
-                                            isFinalStep: isFinalStep,
-                                            originalProblem: originalProblem
-                                        });
-                                    });
-
-                                    if (response.rankedHeaders) {
-                                        // Show selection panel
-                                        createResultSelectionPanel(stepId, allResults, response.rankedHeaders, callback);
-                                    } else {
-                                        // Fallback: use first available result
-                                        const firstHeader = allHeaders[0];
-                                        if (allResults[firstHeader]) {
-                                            savedAnswers[stepId] = allResults[firstHeader];
-                                            if (callback) callback();
-                                        }
-                                    }
-                                    
-                                    port.disconnect();
-                                    
-                                } catch (error) {
-                                    console.error('Error ranking results:', error);
-                                    // Fallback: show all results in original order
-                                    createResultSelectionPanel(stepId, allResults, allHeaders, callback);
-                                }
-                            }
-                        }
-                        
-                        // Timeout after 30 seconds
-                        if (Date.now() - startTime > 30000) {
-                            console.log(`Timeout waiting for result for ${stepId}`);
-                            clearInterval(pendingResultWatch.interval);
-                            pendingResultWatch = null;
-                        }
-                    }, 500)
-                };
-            }
-        };
-
-        input.addEventListener('keydown', enterHandler);
-
-        // Also handle if the query changes (user modifies it)
-        const changeHandler = () => {
-            if (input.value !== expectedQuery) {
-                input.removeEventListener('keydown', enterHandler);
-                input.removeEventListener('input', changeHandler);
-                if (pendingResultWatch) {
-                    clearInterval(pendingResultWatch.interval);
-                    pendingResultWatch = null;
-                }
-            }
-        };
-        
-        input.addEventListener('input', changeHandler);
+        return stepDiv;
     }
 
+    function createStepHeader(step, index, allSteps) {
+        const stepHeader = document.createElement('div');
+        stepHeader.style.cssText = `
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 5px;
+        `;
+
+        const stepTitle = document.createElement('strong');
+        stepTitle.textContent = `Step ${index + 1}: ${step.description}`;
+
+        const solveBtn = document.createElement('button');
+        solveBtn.textContent = savedAnswers[step.id] ? 'Re-solve' : 'Solve';
+        solveBtn.style.cssText = `
+            padding: 5px 10px;
+            background: ${savedAnswers[step.id] ? '#2196F3' : '#4CAF50'};
+            color: white;
+            border: none;
+            border-radius: 3px;
+            cursor: pointer;
+            font-size: 12px;
+        `;
+
+        solveBtn.addEventListener('click', async () => {
+            // Re-process the query with current saved answers
+            const processedSteps = processStepsWithReferences(allSteps);
+            const currentProcessedStep = processedSteps[index];
+            
+            const translatedQuery = await translateQuery(currentProcessedStep.processedQuery);
+            if (translatedQuery) {
+                const input = getWolframInput();
+                input.value = translatedQuery;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+                input.focus();
+                
+                watchForResult(step.id, translatedQuery, () => {
+                    displayBreakdown(currentBreakdownSteps || allSteps);
+                }, allSteps.length, index);
+            }
+        });
+
+        stepHeader.appendChild(stepTitle);
+        stepHeader.appendChild(solveBtn);
+
+        return stepHeader;
+    }
+
+    function createResultDisplay(stepId) {
+        const resultDiv = document.createElement('div');
+        resultDiv.style.cssText = `
+            margin-top: 10px;
+            padding: 10px;
+            background: #e8f5e9;
+            border-radius: 3px;
+        `;
+        resultDiv.innerHTML = `<strong>Answer:</strong> ${savedAnswers[stepId]}`;
+        return resultDiv;
+    }
+
+    // ===== INITIALIZATION =====
     function init() {
         if (!/^https:\/\/www\.wolframalpha\.com(\/(input.*)?)?$/.test(window.location.href)) {
             return;
         }
 
         // Remove existing buttons if any
-        ['#wolfram-regenerate-btn', '#wolfram-breakdown-btn'].forEach(id => {
+        ['#wolfram-regenerate-btn', '#wolfram-breakdown-btn', '#wolfram-retry-btn'].forEach(id => {
             const existing = document.querySelector(id);
             if (existing) existing.remove();
         });
@@ -670,6 +888,10 @@
         const breakdownBtn = createBreakdownButton();
         breakdownBtn.id = 'wolfram-breakdown-btn';
         document.body.appendChild(breakdownBtn);
+
+        const retryBtn = createRetryTranslationButton();
+        retryBtn.id = 'wolfram-retry-btn';
+        document.body.appendChild(retryBtn);
     }
 
     if (document.readyState === 'loading') {
@@ -678,6 +900,7 @@
         setTimeout(init, 100);
     }
 
+    // Watch for URL changes
     let lastUrl = location.href;
     new MutationObserver(() => {
         if (location.href !== lastUrl) {
