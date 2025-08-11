@@ -1,4 +1,5 @@
 let OPEN_AI_API_KEY = null;
+let GPT_MODEL = 'gpt-4o-mini'; // Default model
 
 const queryCache = new Map();
 const translationAttempts = new Map();
@@ -60,26 +61,28 @@ Headers: ["Input", "Decimal approximation", "Percentage", "Fraction form", "Cont
 Output: ["Decimal approximation", "Fraction form", "Percentage", "Continued fraction", "Input"]`
 };
 
-async function loadApiKey() {
-    const result = await chrome.storage.local.get(['openaiApiKey']);
+async function loadSettings() {
+    const result = await chrome.storage.local.get(['openaiApiKey', 'gptModel']);
     OPEN_AI_API_KEY = result.openaiApiKey;
-    return OPEN_AI_API_KEY;
+    GPT_MODEL = result.gptModel || 'gpt-4o-mini';
+    return { apiKey: OPEN_AI_API_KEY, model: GPT_MODEL };
 }
 
 async function callOpenAI(systemPrompt, userContent, options = {}) {
     const {
-        model = 'gpt-4o-mini',
+        model = GPT_MODEL,
         temperature = 0,
         useCache = false,
         cacheKey = null
     } = options;
 
     if (!OPEN_AI_API_KEY) {
-        await loadApiKey();
+        await loadSettings();
         if (!OPEN_AI_API_KEY) {
             throw new Error('No API key found. Please set your OpenAI API key in the extension popup.');
         }
     }
+
 
     if (useCache && cacheKey && queryCache.has(cacheKey)) {
         console.log('Returning cached result for:', cacheKey);
@@ -253,5 +256,22 @@ chrome.runtime.onConnect.addListener((port) => {
     });
 });
 
-chrome.runtime.onStartup.addListener(loadApiKey);
-chrome.runtime.onInstalled.addListener(loadApiKey);
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action === 'reloadSettings') {
+        loadSettings().then(() => {
+            console.log('Settings reloaded');
+            sendResponse({ success: true });
+        });
+        return true;
+    }
+});
+
+chrome.runtime.onStartup.addListener(loadSettings);
+chrome.runtime.onInstalled.addListener(async (details) => {
+    await loadSettings();
+    
+    // Open popup on install
+    if (details.reason === 'install') {
+        chrome.action.openPopup();
+    }
+});

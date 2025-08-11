@@ -21,7 +21,7 @@
             font-weight: bold;
             font-size: 14px;
         }
-        input[type="password"] {
+        input[type="password"], select {
             width: 100%;
             padding: 8px;
             border: 1px solid #ddd;
@@ -40,6 +40,10 @@
         }
         button:hover {
             background: #45a049;
+        }
+        button:disabled {
+            background: #cccccc;
+            cursor: not-allowed;
         }
         .status {
             margin-top: 10px;
@@ -64,10 +68,17 @@
             color: #666;
             margin-top: 5px;
         }
+        .model-description {
+            font-size: 11px;
+            color: #888;
+            margin-top: 3px;
+            font-style: italic;
+        }
     </style>
 </head>
 <body>
     <h2>Wolfram Query Helper</h2>
+    
     <div class="input-group">
         <label for="apiKey">OpenAI API Key:</label>
         <input type="password" id="apiKey" placeholder="sk-...">
@@ -76,7 +87,21 @@
             <a href="https://platform.openai.com/api-keys" target="_blank">OpenAI</a>
         </div>
     </div>
-    <button id="saveBtn">Save API Key</button>
+    
+    <div class="input-group">
+        <label for="gptModel">GPT Model:</label>
+        <select id="gptModel">
+            <option value="gpt-4o-mini">GPT-4o Mini (Fastest, Cheapest)</option>
+            <option value="gpt-4o">GPT-4o (Balanced)</option>
+            <option value="gpt-4-turbo">GPT-4 Turbo (Most Capable)</option>
+            <option value="gpt-3.5-turbo">GPT-3.5 Turbo (Legacy, Cheap)</option>
+        </select>
+        <div class="model-description" id="modelDescription">
+            Fast and cost-effective for most tasks
+        </div>
+    </div>
+    
+    <button id="saveBtn">Save Settings</button>
     <div id="status" class="status" style="display: none;"></div>
     <script src="popup.js"></script>
 </body>
