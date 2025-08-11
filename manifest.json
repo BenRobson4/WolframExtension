@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Wolfram Query Helper",
+  "version": "1.0",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://api.openai.com/*",
+    "https://www.wolframalpha.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.wolframalpha.com/*"],
+      "js": ["content.js"]
+    }
+  ]
+}
