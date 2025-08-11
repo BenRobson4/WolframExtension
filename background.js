@@ -60,14 +60,12 @@ Headers: ["Input", "Decimal approximation", "Percentage", "Fraction form", "Cont
 Output: ["Decimal approximation", "Fraction form", "Percentage", "Continued fraction", "Input"]`
 };
 
-// Load API key from storage
 async function loadApiKey() {
     const result = await chrome.storage.local.get(['openaiApiKey']);
     OPEN_AI_API_KEY = result.openaiApiKey;
     return OPEN_AI_API_KEY;
 }
 
-// Generic OpenAI API call function
 async function callOpenAI(systemPrompt, userContent, options = {}) {
     const {
         model = 'gpt-4o-mini',
@@ -76,7 +74,6 @@ async function callOpenAI(systemPrompt, userContent, options = {}) {
         cacheKey = null
     } = options;
 
-    // Ensure API key is loaded
     if (!OPEN_AI_API_KEY) {
         await loadApiKey();
         if (!OPEN_AI_API_KEY) {
@@ -84,7 +81,6 @@ async function callOpenAI(systemPrompt, userContent, options = {}) {
         }
     }
 
-    // Check cache if enabled
     if (useCache && cacheKey && queryCache.has(cacheKey)) {
         console.log('Returning cached result for:', cacheKey);
         return queryCache.get(cacheKey);
@@ -124,10 +120,8 @@ async function callOpenAI(systemPrompt, userContent, options = {}) {
 
     const result = data.choices[0].message.content.trim();
 
-    // Cache if enabled
     if (useCache && cacheKey) {
         queryCache.set(cacheKey, result);
-        // Limit cache size
         if (queryCache.size > 100) {
             const firstKey = queryCache.keys().next().value;
             queryCache.delete(firstKey);
@@ -137,22 +131,19 @@ async function callOpenAI(systemPrompt, userContent, options = {}) {
     return result;
 }
 
-// Specific functions that use the generic API call
 async function translateToWolfram(query, previousAttempts = []) {
-    // Build the prompt with failure context
     let userPrompt = query;
     
     if (previousAttempts.length > 0) {
-        userPrompt += '\n\nPrevious attempts that did not work:';
+        userPrompt += 'Previous attempts that did not work:';
         previousAttempts.forEach((attempt, index) => {
-            userPrompt += `\n${index + 1}. "${attempt}" - this did not produce the expected result`;
+            userPrompt += `-${index + 1}. "${attempt}"`;
         });
-        userPrompt += '\n\nPlease try a different approach.';
+        userPrompt += '\nPlease try a different approach.';
     }
     
-    // Don't use cache when we have previous attempts
     const useCache = previousAttempts.length === 0;
-    const cacheKey = query; // Keep original query as cache key
+    const cacheKey = query;
     
     const result = await callOpenAI(
         SYSTEM_PROMPTS.translate,
@@ -195,7 +186,6 @@ async function rankResultHeaders(query, headers, isFinalStep = false, originalPr
     );
     
     try {
-        // Clean up the response - remove markdown code blocks if present
         const cleaned = result
             .replace(/```json\s*/g, '')
             .replace(/```\s*/g, '')
@@ -204,12 +194,10 @@ async function rankResultHeaders(query, headers, isFinalStep = false, originalPr
         return JSON.parse(cleaned);
     } catch (e) {
         console.error('Failed to parse ranking:', result);
-        // Return original order as fallback
         return headers;
     }
 }
 
-// Message handler
 chrome.runtime.onConnect.addListener((port) => {
     console.log(`Connected to port: ${port.name}`);
     
@@ -223,34 +211,12 @@ chrome.runtime.onConnect.addListener((port) => {
             
             switch (msg.action) {
                 case "translateQuery":
-                    // Get previous attempts if this is a retry
-                    const attempts = msg.isRetry ? 
-                        (translationAttempts.get(msg.query) || []) : 
+                    const attempts = msg.isRetry && msg.lastAttempt ? 
+                        [msg.lastAttempt] : 
                         [];
                     
                     const translatedQuery = await translateToWolfram(msg.query, attempts);
-                    
-                    // Store this attempt if it's a retry
-                    if (msg.isRetry && msg.lastAttempt) {
-                        const queryAttempts = translationAttempts.get(msg.query) || [];
-                        queryAttempts.push(msg.lastAttempt);
-                        translationAttempts.set(msg.query, queryAttempts);
-                        
-                        // Limit stored attempts
-                        if (queryAttempts.length > 5) {
-                            queryAttempts.shift();
-                        }
-                    }
-                    
                     response = { translatedQuery };
-                    break;
-                    
-                case "clearTranslationHistory":
-                    // Clear attempts for a specific query
-                    if (msg.query) {
-                        translationAttempts.delete(msg.query);
-                    }
-                    response = { success: true };
                     break;
                     
                 case "breakdownProblem":
@@ -287,6 +253,5 @@ chrome.runtime.onConnect.addListener((port) => {
     });
 });
 
-// Initialize API key on startup
 chrome.runtime.onStartup.addListener(loadApiKey);
 chrome.runtime.onInstalled.addListener(loadApiKey);
